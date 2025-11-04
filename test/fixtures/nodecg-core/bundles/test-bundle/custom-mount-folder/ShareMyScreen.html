@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<title>ShareMyScreen</title>
+	<style>
+		* {
+			margin: 0;
+			padding: 0;
+			box-sizing: border-box;
+		}
+
+		body, html {
+			width: 100%;
+			height: 100%;
+			overflow: hidden;
+			background: beige;
+		}
+
+		#main-iframe {
+			position: absolute;
+			top: 0;
+			right: 0;
+			width: 75%;
+			height: 75%;
+			border: none;
+		}
+
+		#avatar-container {
+			position: absolute;
+			bottom: 20px;
+			left: 20px;
+			width: 200px;
+			height: 200px;
+			border: 2px solid #333;
+			border-radius: 10px;
+			overflow: hidden;
+			background: transparent;
+		}
+	</style>
+</head>
+<body>
+	<iframe id="main-iframe" src="http://erik:6080/vnc.html?autoconnect=true&password=9299LLgg$$!!" frameborder="0"></iframe>
+
+	<div id="avatar-container">
+		<div id="container">
+			<div id="loading">Loading avatar...</div>
+			<div id="error">Error loading avatar</div>
+		</div>
+	</div>
+
+	<script type="importmap">
+	{
+		"imports": {
+			"three": "https://unpkg.com/three@0.157.0/build/three.module.js",
+			"three/addons/": "https://unpkg.com/three@0.157.0/examples/jsm/"
+		}
+	}
+	</script>
+
+	<script type="module">
+		import * as THREE from 'three';
+		import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+		import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+		import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+		class AvatarRenderer {
+			constructor() {
+				this.scene = null;
+				this.camera = null;
+				this.renderer = null;
+				this.controls = null;
+				this.avatar = null;
+				this.mixer = null;
+				this.currentAnimation = null;
+				this.lipSyncData = null;
+				this.animationStartTime = null;
+				this.clock = new THREE.Clock();
+
+				this.visemeTargets = {};
+				this.currentVisemes = {};
+				this.jawBone = null;
+
+				this.talkingAnimation = {
+					active: false,
+					speed: 1.5,
+					intensity: 0.7,
+					time: 0
+				};
+
+				this.init();
+				this.setupNodeCG();
+			}
+
+			init() {
+				const container = document.getElementById('container');
+				const loading = document.getElementById('loading');
+				const error = document.getElementById('error');
+
+				this.scene = new THREE.Scene();
+				this.scene.background = null;
+
+				const avatarContainer = document.getElementById('avatar-container');
+				const width = avatarContainer.clientWidth;
+				const height = avatarContainer.clientHeight;
+
+				this.camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
+				this.camera.position.set(0, 0, 1.5);
+
+				this.renderer = new THREE.WebGLRenderer({
+					antialias: true,
+					alpha: true,
+					preserveDrawingBuffer: true
+				});
+				this.renderer.setSize(width, height);
+				this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+				this.renderer.shadowMap.enabled = true;
+				this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+				container.appendChild(this.renderer.domElement);
+
+				this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+				this.controls.target.set(0, 0, 0);
+				this.controls.enableDamping = true;
+				this.controls.dampingFactor = 0.05;
+
+				const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+				this.scene.add(ambientLight);
+
+				const directionalLight = new THREE.DirectionalLight(0xffffff, 0.8);
+				directionalLight.position.set(1, 1, 1);
+				directionalLight.castShadow = true;
+				directionalLight.shadow.mapSize.width = 2048;
+				directionalLight.shadow.mapSize.height = 2048;
+				this.scene.add(directionalLight);
+
+				this.animate();
+
+				window.addEventListener('resize', () => this.onWindowResize());
+
+				loading.style.display = 'none';
+			}
+
+			setupNodeCG() {
+				if (typeof window.nodecg === 'undefined') {
+					console.log('NodeCG not available, running in standalone mode');
+					return;
+				}
+
+				const avatarModelRep = window.nodecg.Replicant('avatarModel');
+				const lipSyncDataRep = window.nodecg.Replicant('lipSyncData');
+				const playAnimationRep = window.nodecg.Replicant('playAnimation');
+				const talkingAnimationRep = window.nodecg.Replicant('talkingAnimation');
+				const morphTargetTestRep = window.nodecg.Replicant('morphTargetTest');
+
+				avatarModelRep.on('change', (newVal) => {
+					if (newVal && newVal.url) {
+						this.loadAvatar(newVal);
+					}
+				});
+
+				const checkAndLoadAvatar = () => {
+					console.log('Checking avatarModelRep.value:', avatarModelRep.value);
+					if (avatarModelRep.value && avatarModelRep.value.url) {
+						console.log('Loading initial avatar:', avatarModelRep.value);
+						this.loadAvatar(avatarModelRep.value);
+						return true;
+					}
+					return false;
+				};
+
+				if (!checkAndLoadAvatar()) {
+					let attempts = 0;
+					const retryCheck = () => {
+						attempts++;
+						console.log(`Attempt ${attempts} to load avatar...`);
+						if (!checkAndLoadAvatar() && attempts < 10) {
+							setTimeout(retryCheck, 500 * attempts);
+						} else if (attempts >= 10) {
+							console.log('No avatar model found after 10 attempts');
+						}
+					};
+					setTimeout(retryCheck, 1000);
+				}
+
+				lipSyncDataRep.on('change', (newVal) => {
+					if (newVal) {
+						this.lipSyncData = newVal;
+					}
+				});
+
+				playAnimationRep.on('change', (newVal) => {
+					if (newVal && this.lipSyncData) {
+						this.startLipSyncAnimation();
+					}
+				});
+
+				talkingAnimationRep.on('change', (newVal) => {
+					console.log('Talking animation replicant changed:', newVal);
+					if (newVal) {
+						this.talkingAnimation.active = newVal.active || false;
+						this.talkingAnimation.speed = newVal.speed || 1.5;
+						this.talkingAnimation.intensity = newVal.intensity || 0.7;
+						this.talkingAnimation.time = 0;
+						console.log('Talking animation updated:', this.talkingAnimation);
+					}
+				});
+
+				if (talkingAnimationRep.value) {
+					this.talkingAnimation.active = talkingAnimationRep.value.active || false;
+					this.talkingAnimation.speed = talkingAnimationRep.value.speed || 1.5;
+					this.talkingAnimation.intensity = talkingAnimationRep.value.intensity || 0.7;
+				}
+
+				morphTargetTestRep.on('change', (newVal) => {
+					if (newVal && this.avatar) {
+						this.handleMorphTargetTest(newVal);
+					}
+				});
+			}
+
+			async loadAvatar(avatarData) {
+				console.log('loadAvatar called with:', avatarData);
+				const loading = document.getElementById('loading');
+				const error = document.getElementById('error');
+
+				loading.style.display = 'block';
+				error.style.display = 'none';
+
+				try {
+					if (this.avatar) {
+						this.scene.remove(this.avatar);
+						if (this.mixer) {
+							this.mixer.stopAllActions();
+						}
+					}
+
+					const filename = avatarData.filename || '';
+					const fileExtension = filename.split('.').pop().toLowerCase();
+					let loader;
+
+					if (fileExtension === 'glb' || fileExtension === 'gltf') {
+						loader = new GLTFLoader();
+					} else if (fileExtension === 'fbx') {
+						loader = new FBXLoader();
+					} else {
+						throw new Error('Unsupported file format. Use GLB, GLTF, or FBX.');
+					}
+
+					const result = await new Promise((resolve, reject) => {
+						loader.load(avatarData.url, resolve, undefined, reject);
+					});
+
+					if (fileExtension === 'glb' || fileExtension === 'gltf') {
+						this.avatar = result.scene;
+						if (result.animations && result.animations.length > 0) {
+							this.mixer = new THREE.AnimationMixer(this.avatar);
+						}
+					} else if (fileExtension === 'fbx') {
+						this.avatar = result;
+						if (result.animations && result.animations.length > 0) {
+							this.mixer = new THREE.AnimationMixer(this.avatar);
+						}
+					}
+
+					this.scene.add(this.avatar);
+					this.centerAvatarHead();
+					this.hideHands();
+					this.setupVisemeTargets();
+
+					loading.style.display = 'none';
+					console.log('Avatar loaded successfully');
+
+				} catch (err) {
+					console.error('Error loading avatar:', err);
+					loading.style.display = 'none';
+					error.style.display = 'block';
+					error.textContent = `Error loading avatar: ${err.message}`;
+				}
+			}
+
+			centerAvatarHead() {
+				if (!this.avatar) return;
+
+				const box = new THREE.Box3().setFromObject(this.avatar);
+				const center = box.getCenter(new THREE.Vector3());
+				const size = box.getSize(new THREE.Vector3());
+
+				const headOffset = size.y * 0.25;
+				this.avatar.position.set(-center.x, -center.y + headOffset, -center.z);
+
+				const maxDim = Math.max(size.x, size.y, size.z);
+				const cameraDistance = maxDim * 1.2;
+				const cameraHeight = headOffset * 0.05;
+				this.camera.position.set(0, cameraHeight, cameraDistance);
+
+				this.controls.target.set(0, headOffset * 0.5, 0);
+				this.controls.update();
+
+				console.log('Avatar centered - size:', size, 'center:', center);
+			}
+
+			hideHands() {
+				if (!this.avatar) return;
+
+				const handKeywords = [
+					'hand', 'finger', 'thumb', 'palm', 'wrist',
+					'Hand', 'Finger', 'Thumb', 'Palm', 'Wrist',
+					'HAND', 'FINGER', 'THUMB', 'PALM', 'WRIST',
+					'left_hand', 'right_hand', 'L_hand', 'R_hand',
+					'LeftHand', 'RightHand', 'lefthand', 'righthand'
+				];
+
+				let hiddenCount = 0;
+				this.avatar.traverse((child) => {
+					if (child.isMesh || child.isSkinnedMesh) {
+						const name = child.name.toLowerCase();
+
+						const isHand = handKeywords.some(keyword =>
+							name.includes(keyword.toLowerCase())
+						);
+
+						if (isHand) {
+							child.visible = false;
+							hiddenCount++;
+							console.log('Hidden hand mesh:', child.name);
+						}
+					}
+				});
+
+				console.log(`Hidden ${hiddenCount} hand-related meshes`);
+			}
+
+			setupVisemeTargets() {
+				if (!this.avatar) return;
+
+				this.avatar.traverse((child) => {
+					if (child.isBone && child.name.toLowerCase().includes('jaw')) {
+						this.jawBone = child;
+						console.log('✅ Found jaw bone:', child.name);
+					}
+				});
+
+				this.avatar.traverse((child) => {
+					if (child.isMesh && child.morphTargetDictionary) {
+						const targets = child.morphTargetDictionary;
+
+						const visemeMapping = {
+							'A': ['mouthOpen', 'mouth_open', 'viseme_aa', 'mouth_a', 'A'],
+							'B': ['mouthOpen', 'viseme_PP', 'mouth_b', 'B'],
+							'C': ['mouthOpen', 'viseme_SS', 'mouth_c', 'C'],
+							'D': ['mouthOpen', 'viseme_DD', 'mouth_d', 'D'],
+							'E': ['mouthSmile', 'viseme_E', 'mouth_e', 'E'],
+							'F': ['viseme_FF', 'mouth_f', 'F'],
+							'G': ['viseme_kk', 'mouth_g', 'G'],
+							'H': ['viseme_nn', 'mouth_h', 'H'],
+							'X': ['viseme_sil', 'mouth_rest', 'X']
+						};
+
+						for (const [viseme, possibleNames] of Object.entries(visemeMapping)) {
+							for (const name of possibleNames) {
+								if (targets[name] !== undefined) {
+									this.visemeTargets[viseme] = {
+										mesh: child,
+										targetIndex: targets[name]
+									};
+									console.log(`✅ Mapped viseme ${viseme} to morph target '${name}'`);
+									break;
+								}
+							}
+						}
+
+						window.currentMesh = child;
+						window.morphTargets = targets;
+					}
+				});
+
+				console.log('Viseme targets found:', Object.keys(this.visemeTargets));
+				console.log('Jaw bone found:', this.jawBone ? this.jawBone.name : 'Not found');
+			}
+
+			startLipSyncAnimation() {
+				if (!this.lipSyncData || !this.avatar) return;
+
+				this.animationStartTime = Date.now();
+				console.log('Started lip sync animation');
+			}
+
+			updateLipSync() {
+				if (!this.animationStartTime || !this.lipSyncData) return;
+
+				const currentTime = (Date.now() - this.animationStartTime) / 1000;
+
+				for (const viseme of Object.keys(this.currentVisemes)) {
+					this.currentVisemes[viseme] *= 0.8;
+				}
+
+				if (this.lipSyncData.mouthCues) {
+					for (const cue of this.lipSyncData.mouthCues) {
+						const startTime = cue.start;
+						const endTime = cue.end;
+
+						if (currentTime >= startTime && currentTime <= endTime) {
+							const progress = (currentTime - startTime) / (endTime - startTime);
+							const intensity = Math.sin(progress * Math.PI);
+							this.currentVisemes[cue.value] = intensity;
+						}
+					}
+				}
+
+				for (const [viseme, intensity] of Object.entries(this.currentVisemes)) {
+					if (this.visemeTargets[viseme] && intensity > 0.01) {
+						const target = this.visemeTargets[viseme];
+						target.mesh.morphTargetInfluences[target.targetIndex] = intensity;
+					}
+				}
+			}
+
+			animate() {
+				requestAnimationFrame(() => this.animate());
+
+				const deltaTime = this.clock.getDelta();
+
+				if (this.mixer) {
+					this.mixer.update(deltaTime);
+				}
+
+				this.updateLipSync();
+				this.updateTalkingAnimation(deltaTime);
+				this.controls.update();
+				this.renderer.render(this.scene, this.camera);
+			}
+
+			updateTalkingAnimation(deltaTime) {
+				if (!this.talkingAnimation.active || !this.avatar) {
+					if (this.avatar) {
+						this.resetMouthTargets();
+					}
+					return;
+				}
+
+				this.talkingAnimation.time += deltaTime * this.talkingAnimation.speed;
+
+				const baseFreq = 3;
+				const variationFreq = 0.7;
+
+				const baseTalk = Math.sin(this.talkingAnimation.time * baseFreq);
+				const variation = Math.sin(this.talkingAnimation.time * variationFreq) * 0.3;
+				const mouthValue = Math.max(0, (baseTalk + variation) * this.talkingAnimation.intensity);
+
+				let applied = false;
+
+				if (this.jawBone) {
+					const jawRotation = mouthValue * 0.3;
+					this.jawBone.rotation.x = jawRotation;
+					applied = true;
+				}
+
+				this.avatar.traverse((child) => {
+					if (child.isMesh && child.morphTargetDictionary) {
+						const targets = child.morphTargetDictionary;
+
+						if (targets['mouthOpen'] !== undefined) {
+							child.morphTargetInfluences[targets['mouthOpen']] = mouthValue;
+							applied = true;
+						}
+
+						if (targets['mouthSmile'] !== undefined) {
+							const smileValue = Math.max(0, Math.sin(this.talkingAnimation.time * 0.5) * 0.2);
+							child.morphTargetInfluences[targets['mouthSmile']] = smileValue;
+						}
+					}
+				});
+
+				if (!applied) {
+					const openMouthVisemes = ['A', 'E', 'O'];
+					for (const viseme of openMouthVisemes) {
+						if (this.visemeTargets[viseme]) {
+							const target = this.visemeTargets[viseme];
+							if (target.mesh && target.mesh.morphTargetInfluences) {
+								target.mesh.morphTargetInfluences[target.targetIndex] = mouthValue;
+								applied = true;
+								break;
+							}
+						}
+					}
+				}
+			}
+
+			resetMouthTargets() {
+				if (this.jawBone) {
+					this.jawBone.rotation.x = 0;
+				}
+
+				this.avatar.traverse((child) => {
+					if (child.isMesh && child.morphTargetDictionary) {
+						const targets = child.morphTargetDictionary;
+
+						if (targets['mouthOpen'] !== undefined) {
+							child.morphTargetInfluences[targets['mouthOpen']] = 0;
+						}
+						if (targets['mouthSmile'] !== undefined) {
+							child.morphTargetInfluences[targets['mouthSmile']] = 0;
+						}
+
+						const mouthNames = [
+							'mouth_open', 'jaw_open', 'jawOpen', 'mouth', 'jaw',
+							'jawDrop', 'mouthFunnel', 'mouthPucker',
+							'Open', 'Jaw_Open', 'mouth.open', 'Mouth_Open',
+							'jawOpen', 'mouthClose'
+						];
+
+						for (const name of mouthNames) {
+							if (targets[name] !== undefined) {
+								child.morphTargetInfluences[targets[name]] = 0;
+							}
+						}
+					}
+				});
+
+				const openMouthVisemes = ['A', 'E', 'O'];
+				for (const viseme of openMouthVisemes) {
+					if (this.visemeTargets[viseme]) {
+						const target = this.visemeTargets[viseme];
+						target.mesh.morphTargetInfluences[target.targetIndex] = 0;
+					}
+				}
+			}
+
+			onWindowResize() {
+				const avatarContainer = document.getElementById('avatar-container');
+				const width = avatarContainer.clientWidth;
+				const height = avatarContainer.clientHeight;
+
+				this.camera.aspect = width / height;
+				this.camera.updateProjectionMatrix();
+				this.renderer.setSize(width, height);
+			}
+
+			handleMorphTargetTest(testData) {
+				if (!testData.targetName || testData.timestamp === this.lastMorphTestTimestamp) {
+					return;
+				}
+
+				this.lastMorphTestTimestamp = testData.timestamp;
+
+				if (testData.action === 'reset') {
+					this.resetMouthTargets();
+					console.log('✅ Reset all morph targets and jaw bone');
+					return;
+				}
+
+				let applied = false;
+				const targetNames = testData.possibleNames || [testData.targetName];
+
+				if (targetNames.some(name => name.toLowerCase().includes('jaw'))) {
+					if (this.jawBone) {
+						const jawRotation = Math.max(0, Math.min(0.3, testData.value * 0.3));
+						this.jawBone.rotation.x = jawRotation;
+						console.log(`✅ Applied jaw bone rotation: ${jawRotation.toFixed(3)} radians`);
+						applied = true;
+					}
+				}
+
+				for (const targetName of targetNames) {
+					this.avatar.traverse((child) => {
+						if (child.isMesh && child.morphTargetDictionary && !applied) {
+							const targets = child.morphTargetDictionary;
+
+							if (targets[targetName] !== undefined) {
+								child.morphTargetInfluences[targets[targetName]] = Math.max(0, Math.min(1, testData.value));
+								console.log(`✅ Applied morph target "${targetName}": ${testData.value}`);
+								applied = true;
+							}
+						}
+					});
+
+					if (applied) break;
+				}
+
+				if (!applied) {
+					console.log(`❌ Target(s) not found: ${targetNames.join(', ')}`);
+				}
+			}
+		}
+
+		window.avatarRenderer = new AvatarRenderer();
+	</script>
+
+	<style>
+		#container {
+			width: 100%;
+			height: 100%;
+			position: relative;
+		}
+		#loading {
+			position: absolute;
+			top: 50%;
+			left: 50%;
+			transform: translate(-50%, -50%);
+			color: white;
+			font-size: 12px;
+			z-index: 100;
+		}
+		#error {
+			position: absolute;
+			top: 50%;
+			left: 50%;
+			transform: translate(-50%, -50%);
+			color: red;
+			font-size: 12px;
+			z-index: 100;
+			display: none;
+			text-align: center;
+		}
+	</style>
+</body>
+</html>

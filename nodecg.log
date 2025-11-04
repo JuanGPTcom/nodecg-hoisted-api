@@ -1,0 +1,18 @@
+WARNING: Unsupported Node.js version v22.19.0. NodeCG may not function as expected!
+2025-11-01 03:24:02 - [37minfo[39m: [server] Starting NodeCG 2.1.0 (Running on Node.js v22.19.0)
+2025-11-01 03:24:03 - [37minfo[39m: [avatar-renderer] Avatar Renderer extension loaded
+2025-11-01 03:24:03 - [37minfo[39m: [avatar-renderer] Avatar model changed to: wolf3d_head_bust.glb (Ready Player Me avatar)
+2025-11-01 03:24:03 - [37minfo[39m: [avatar-renderer] Talking animation started - Speed: 2.3x, Intensity: 0.7
+2025-11-01 03:24:03 - [37minfo[39m: [extensions] Mounted avatar-renderer extension
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen] ShareMyScreen API loaded
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   GET  /api/status
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   GET  /api/iframe
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/iframe
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/iframe/preset
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/audio
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/talk
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/tts/stop
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/live-audio
+2025-11-01 03:24:03 - [37minfo[39m: [share-my-screen]   POST /api/quick-response
+2025-11-01 03:24:03 - [37minfo[39m: [extensions] Mounted share-my-screen extension
+2025-11-01 03:24:03 - [31merror[39m: [server] Listen 0.0.0.0:9090 in use, is NodeCG already running? NodeCG will now exit.
