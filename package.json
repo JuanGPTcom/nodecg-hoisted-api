@@ -1,6 +1,6 @@
 {
-  "name": "nodecg",
-  "description": "Dynamic broadcast graphics rendered in a browser",
+  "name": "daisystudio",
+  "description": "AI-powered live broadcast production suite",
   "main": "index.js",
   "version": "2.1.0",
   "repository": {
